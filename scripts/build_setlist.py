@@ -691,6 +691,14 @@ GENRE_LEGACY_SPELLINGS = {
 # they mean exactly these two genres.
 YACHT_POOL_VALUES = {"Yacht Rock", "Classic Rock"} | set(GENRE_LEGACY_SPELLINGS)
 
+# How each --gig-type prints on the header's Gig Type line. A yacht gig is
+# the tribute show "Brandy and the Fine Guys" (a Wannabe Weekenders show);
+# a bar gig is plain Wannabe Weekenders and needs no name.
+GIG_TYPE_LABELS = {
+    "bar": "Bar",
+    "yacht": "Yacht (Brandy and the Fine Guys)",
+}
+
 
 def genre_display_string(song):
     """The Genre column: the band's broad classification for a song —
@@ -1722,7 +1730,11 @@ def main():
     else:
         breaks_field = "None"
 
-    md(f"- **Gig Type:** {args.gig_type.capitalize()}")
+    # A yacht gig is billed as the band's yacht rock tribute show, so its
+    # setlist says so (rebrand, Nov 2026). Kept on the Gig Type line rather
+    # than a new header line, so the first page doesn't grow.
+    gig_type_field = GIG_TYPE_LABELS.get(args.gig_type, args.gig_type.capitalize())
+    md(f"- **Gig Type:** {gig_type_field}")
     md(f"- **Duration:** {duration_field}")
     md(f"- **Missing:** {missing_field}")
     if filter_details:

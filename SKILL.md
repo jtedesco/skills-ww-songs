@@ -494,9 +494,16 @@ A full structured report including all song metadata, energy arc, and constraint
 
 **Title**: `# YYYY-MM-DD - Location` — matches the file naming convention exactly (date, then venue). If venue or date is unknown, use whichever is known; fall back to `# Setlist` if neither is known.
 
+**Two shows.** A `--gig-type yacht` setlist is for the band's yacht rock tribute show, **Brandy and
+the Fine Guys** (a Wannabe Weekenders show), so its Gig Type line says so; a calendar gig titled
+`Brandy and the Fine Guys @ <Venue>` is a yacht gig. A `bar` setlist is plain Wannabe Weekenders and
+still mixes in the yacht songs, since every Wannabe Weekenders show blends upbeat classic rock and
+yacht rock (the Sep–Nov 2026 bar setlists each carried 6 of the 7 Yacht Rock songs). Don't drop
+them from bar gigs.
+
 **Header block** (bullet list directly under the title, no table — keeps it compact/token-light):
 ```
-- **Gig Type:** Bar / Yacht
+- **Gig Type:** Bar / Yacht (Brandy and the Fine Guys)
 - **Duration:** {N} min  — or —  {N} sets (~{M} min each), {H} hrs total
 - **Missing:** None / Martin / David
 - **Filters:** Genre: X, Era: Y, No Grunge, No Country  (omit this line entirely if no filters)

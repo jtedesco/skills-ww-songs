@@ -393,6 +393,13 @@ def test_scenario_1():
         return False
         
     all_pass = True
+
+    # 0. A yacht setlist is billed as the tribute show
+    if "- **Gig Type:** Yacht (Brandy and the Fine Guys)" not in res.get("stdout", ""):
+        print("  [FAIL] Yacht setlist header doesn't name Brandy and the Fine Guys")
+        all_pass = False
+    else:
+        print("  [PASS] Yacht setlist header names Brandy and the Fine Guys")
     
     # 1. Check Yacht Rock constraint
     yacht_songs = {"Free Ride", "Gold on the Ceiling", "American Girl", "Brown Eyed Girl", 
