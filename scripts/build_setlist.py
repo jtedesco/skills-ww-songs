@@ -75,20 +75,40 @@ def parse_covering_vocalist(notes, default):
     return m.group(1) if m else default
 
 def get_segue_groups(songs):
+    """Every segue chain in the database, as lists of titles. A cell may hold
+    several chains separated by "|": Valerie can follow Superstition or
+    Maneater. Those are alternatives, so chains can share a song; use
+    pick_segue_groups() to settle on one per setlist."""
     groups = []
-    seen_rules = set()
     for s in songs:
-        rules = s.get("order_rules", "None")
-        if rules and rules != "None" and rules not in seen_rules:
-            seen_rules.add(rules)
-            parts = [p.strip() for p in rules.split("->")]
+        for rule in (s.get("order_rules") or "None").split("|"):
+            rule = rule.strip()
+            if not rule or rule == "None":
+                continue
             group = []
-            for p in parts:
+            for p in (p.strip() for p in rule.split("->")):
                 if p.startswith("SEGUE "):
                     p = p[6:]
                 group.append(p)
-            groups.append(group)
+            if group not in groups:
+                groups.append(group)
     return groups
+
+
+def pick_segue_groups(groups, available_titles):
+    """The chains one setlist will use: those whose songs are all available,
+    with one chosen at random wherever alternatives share a song (otherwise
+    the shared song would be scheduled once per chain)."""
+    available = {t.lower() for t in available_titles}
+    usable = [g for g in groups if all(t.lower() in available for t in g)]
+    random.shuffle(usable)
+    picked, used = [], set()
+    for g in usable:
+        titles = {t.lower() for t in g}
+        if not titles & used:
+            picked.append(g)
+            used |= titles
+    return picked
 
 # Seasonal songs: songs_metadata.csv's `seasonal` column names the season a
 # song belongs to, and a song with one is only scheduled for a gig dated
@@ -1214,20 +1234,10 @@ def main():
     used_in_segue = set()
     segue_items = []
     
-    for group in segue_raw_groups:
-        group_songs = []
-        valid = True
-        for title in group:
-            match = next((s for s in available_songs if s["title"].lower() == title.lower()), None)
-            if not match:
-                valid = False
-                break
-            group_songs.append(match)
-        if valid:
-            item = Item(group_songs)
-            segue_items.append(item)
-            for title in group:
-                used_in_segue.add(title.lower())
+    by_lower_title = {s["title"].lower(): s for s in available_songs}
+    for group in pick_segue_groups(segue_raw_groups, by_lower_title):
+        segue_items.append(Item([by_lower_title[title.lower()] for title in group]))
+        used_in_segue.update(title.lower() for title in group)
                 
     single_items = []
     for s in available_songs:

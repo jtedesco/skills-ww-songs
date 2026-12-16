@@ -17,7 +17,7 @@ Fixed, never-switching assignments: Jon is always `keys_1` + vocals, Alex is alw
 
 Martin switches between `electric_guitar` (his default) and `acoustic_guitar` on a fixed per-song list — currently: *Take It Easy*, *Me and Bobby McGee*, *Brown Eyed Girl*, *Baby Blue*, *Crazy Little Thing Called Love*, *The Chain*, *Colors* — plus every Acoustic/Either-arrangement break song where he's active (those are inherently acoustic performances). Check this list (or the per-song `intro_notes`/`substitution_notes`, which sometimes call out "Martin acoustic" explicitly) before adding a new song or changing Martin's part on an existing one — don't just default him to electric.
 
-`keys_2`, `percussion`, `harmonica`, and `accordion` are David's remaining parts (he also covers `electric_guitar`/`acoustic_guitar` and vocals per-song) and `sax` has no assigned player yet — all left blank for now, to be backfilled per-song rather than guessed.
+`keys_2`, `percussion`, `harmonica`, and `accordion` are David's remaining parts (he also covers `electric_guitar`/`acoustic_guitar` and vocals per-song), left blank for now and to be backfilled per-song rather than guessed. `sax` is Jon's (he's also on `keys_1`); so far the column is only filled in for *Maneater*.
 
 ## Floor Sheet Title Column
 
@@ -610,10 +610,12 @@ Segue groups (songs performed with no gap between them) are defined by the `orde
 
   | Source → Destination | Source intro | Destination intro |
   |---|---|---|
-  | **Superstition** → **Valerie** | `Alex starts, Lauren welcomes` | `SEGUE Bass sets tempo` |
+  | **Superstition** → **Valerie** *(either/or)* | `drums` | `Bass and drums` |
+  | **Maneater** → **Valerie** *(either/or)* | `Bass intro` (bass outro leads into Valerie) | `Bass and drums` |
   | **Brown Eyed Girl** → **Hey Jealousy** | `Jon starts` | `SEGUE Jon piano, Martin to electric` |
   | **Peg** → **Second Chance** | `Alex counts us in` | `SEGUE (Cmaj7 to Cm) Jon` |
   | **Funkytown** → **Miss You** → **Reeling in the Years** → **Don't Stop** | `Jon starts` | `SEGUE Jon` → `SEGUE (E7 Resolve) JJ starts` → `SEGUE Piano` |
+- **Alternative lead-ins**: an `order_rules` cell can hold several chains separated by `|`. *Valerie* carries `Superstition -> SEGUE Valerie | Maneater -> SEGUE Valerie`: it follows one or the other, never both. `pick_segue_groups()` picks one at random per build from those whose songs are all available, and the other source plays as a standalone song. *Valerie* isn't in the yacht pool, so *Maneater* stands alone in a yacht show.
 - **Never invent or infer segue transitions** — only use what is explicitly in `intro_notes`.
 
 ## Setlist Rules (check_setlist.py)
@@ -642,7 +644,7 @@ python3 scripts/check_setlist.py "setlists/<gig>/<gig>.md"
 
 - **The cut window is the back half, not the closer.** `tag_emergency_cuts()` searches a narrower window for its own pick (it also skips the second-to-last song, so the cut usually lands a little earlier), then tries the second-to-last song before ever falling back to a segue-chain song. The band hand-picks second-to-last cuts routinely (*Respect* at Can Bar and Empire), so the rule allows it. The picker can only choose from the order it's given, so the solver also prefers any running order with a non-chain song in every set's window (`has_cut_slot()`), however the vocals score. A chain-song cut is now only possible when no candidate at that relaxation level avoids it, and the rule check flags it.
 - **Moving a cut to fix a page break is not allowed.** Find the space another way.
-- **`test_setlist.py`'s `test_rules()`** runs the check on fresh solver output, on every committed setlist in the current format (one with a REQUEST LIST), and on broken copies to prove each main rule is actually caught. Setlists from before the check existed are history: three of them break rules (Local Bar & Grill scheduled *Ventura Highway* with Martin out; Bear Cave Lake printed *Hey Jealousy*'s SEGUE cue without *Brown Eyed Girl*), and they're left as played.
+- **`test_setlist.py`'s `test_rules()`** runs the check on fresh solver output, on every committed setlist in the current format (one with a REQUEST LIST; gigs already played skip `coverage` and `archived`, since the repertoire has moved on), and on broken copies to prove each main rule is actually caught. Setlists from before the check existed are history: three of them break rules (Local Bar & Grill scheduled *Ventura Highway* with Martin out; Bear Cave Lake printed *Hey Jealousy*'s SEGUE cue without *Brown Eyed Girl*), and they're left as played.
 - **Writing the check turned up two solver bugs**, both fixed: the automatic encore filler could pick a lone segue-chain song (*Reeling in the Years* in the encores, still cued `SEGUE`), and the cut picker fell back to a chain song when the second-to-last song was a valid pick.
 
 ## Setlist Programming Strategies

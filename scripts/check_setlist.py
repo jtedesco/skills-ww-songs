@@ -64,7 +64,11 @@ def check_setlist(md_path, csv_path=DEFAULT_CSV):
         return by_title.get(normalize_title(title))
 
     chains = get_segue_groups([s for s in all_songs if s.get("archived") != "Yes"])
-    chain_of = {normalize_title(t): [normalize_title(x) for x in c] for c in chains for t in c}
+    # A song can be in more than one chain: Valerie follows Superstition or Maneater.
+    chain_of = {}
+    for c in chains:
+        for t in c:
+            chain_of.setdefault(normalize_title(t), []).append([normalize_title(x) for x in c])
     taxing = {normalize_title(s["title"]) for s in all_songs
               if re.search(r"taxing|gravelly", s.get("vocalist_constraints", ""), re.I)}
 
@@ -108,16 +112,24 @@ def check_setlist(md_path, csv_path=DEFAULT_CSV):
 
         # Segues: chain members in canonical order; a SEGUE cue needs its source right before it.
         pos = {normalize_title(r["title"]): i for i, r in enumerate(rows)}
+        def positions(c):
+            return [pos[normalize_title(t)] for t in c if normalize_title(t) in pos]
+
+        # With alternative chains, only the one being played fixes the order:
+        # after Maneater → Valerie, Superstition can go anywhere.
+        def alternative_played(c):
+            return any(d is not c and set(d) & set(c) and len(positions(d)) == len(d)
+                       and positions(d) == list(range(positions(d)[0], positions(d)[0] + len(d)))
+                       for d in chains)
+
         for c in chains:
-            present = [pos[normalize_title(t)] for t in c if normalize_title(t) in pos]
-            if present != sorted(present):
+            if positions(c) != sorted(positions(c)) and not alternative_played(c):
                 issues.append((ERROR, "segue-order", f"{label}: {' → '.join(c)} is out of canonical order"))
         for i, r in enumerate(rows):
             if r.get("intro_notes", "").strip().upper().startswith("SEGUE"):
-                chain = chain_of.get(normalize_title(r["title"]), [])
-                k = chain.index(normalize_title(r["title"])) if chain else -1
-                prev_ok = k > 0 and i > 0 and normalize_title(rows[i - 1]["title"]) == chain[k - 1]
-                if not prev_ok:
+                key = normalize_title(r["title"])
+                sources = {c[c.index(key) - 1] for c in chain_of.get(key, []) if c.index(key) > 0}
+                if i == 0 or normalize_title(rows[i - 1]["title"]) not in sources:
                     issues.append((ERROR, "segue-cue",
                                    f"{label} #{i + 1} {r['title']!r} prints a SEGUE cue but its "
                                    f"source song isn't directly before it"))

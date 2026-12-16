@@ -21,7 +21,7 @@ def clean_title(title):
 def query_musicbrainz(url):
     req = urllib.request.Request(
         url,
-        headers={'User-Agent': 'WannabeWeekendersSetlistBuilder/1.0 ( jon.c.tedesco@gmail.com )'}
+        headers={'User-Agent': 'song-metadata-lookup/1.0'}
     )
     for attempt in range(3):
         try:

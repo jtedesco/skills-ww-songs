@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import atexit
 import csv
+import datetime
 import os
 import shutil
 import subprocess
@@ -186,7 +187,7 @@ def test_database_integrity():
         #     also requires an edit here — these lists are never derived from the CSV automatically.
         gig_ready_acoustic = {"Landslide", "Blackbird", "Wish You Were Here",
                                "Ooh La La", "Ventura Highway"}
-        not_ready_full_band = {"Hold the Line", "Last Nite"}
+        not_ready_full_band = set()
         if s.get("arrangement") in ["Acoustic", "Either"]:
             if title in gig_ready_acoustic:
                 if s.get("gig_ready") != "Yes":
@@ -411,7 +412,8 @@ def test_scenario_1():
                    "Kid Charlemagne", "You May Be Right", "We Didn't Start the Fire",
                    "Ride Like the Wind", "Don't Stop", "Piano Man",
                    "Don’t Stop Believing", "All Right Now", "Miss You",
-                   "Hit Me with Your Best Shot", "Jenny (867-5309)"}
+                   "Hit Me with Your Best Shot", "Jenny (867-5309)",
+                   "Hold the Line", "Maneater"}
     
     for s_idx, set_songs in enumerate(res["sets"]):
         for song in set_songs:
@@ -1054,8 +1056,14 @@ def test_rules():
         current = [os.path.join(r, f) for r, _, fs in os.walk(setlists_dir) for f in fs
                    if f.endswith(".md") and check_setlist.read_request_list(os.path.join(r, f)) is not None
                    and not os.path.basename(r).startswith("setlist_")]
+        # A played gig is a record: songs added or archived since then don't
+        # make it wrong, so the rules that compare a setlist with today's
+        # repertoire only apply to gigs that haven't happened yet.
+        today = datetime.date.today().isoformat()
         for path in sorted(current):
             errs = errors(path)
+            if os.path.basename(path)[:10] < today:
+                errs = [e for e in errs if e[1] not in ("coverage", "archived")]
             check(f"Committed setlist passes the rules: {os.path.basename(path)}", not errs,
                   check_setlist.format_issues(errs))
 
@@ -1074,15 +1082,76 @@ def test_rules():
             moved[cut_row] = moved[cut_row].replace(" 🛑 **[EMERGENCY CUT]**", "")
             moved[rows[1]] = moved[rows[1]].replace("** |", "** 🛑 **[EMERGENCY CUT]** |", 1)
             check("Checker flags an emergency cut outside the back half", "emergency-cut" in variant("cut.md", "\n".join(moved)))
-            # b) a request-list song dropped, so an active song is covered by neither page
+            # b) a request-list song dropped, so an active song is covered by neither page.
+            # Compared with the unbroken copy, which may already miss songs added since the gig.
+            def uncovered(text):
+                path = os.path.join(tmp, "cover.md")
+                open(path, "w", encoding="utf-8").write(text)
+                return next((set(d.split(": ", 1)[1].split(", ")) for _, rule, d in errors(path)
+                             if rule == "coverage" and "on neither" in d), set())
+            def newly_uncovered(text):
+                return bool(uncovered(text) - uncovered(base))
             start = lines.index(check_setlist.REQUEST_LIST_HEADING)
             req = next(i for i, l in enumerate(lines) if i > start and check_setlist.REQUEST_ITEM_RE.match(l))
             check("Checker flags an active song missing from setlist + request list",
-                  "coverage" in variant("cover.md", "\n".join(lines[:req] + lines[req + 1:])))
+                  newly_uncovered("\n".join(lines[:req] + lines[req + 1:])))
             # c) a Halloween song on a November date
             if "**Thriller**" in base:
                 nov = re.sub(r"^# \d{4}-\d{2}-\d{2}", "# 2026-11-07", base, count=1, flags=re.M)
                 check("Checker flags a seasonal song out of season", "seasonal" in variant("season.md", nov))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return all_pass
+
+
+def test_alternative_segues():
+    """Valerie can follow Superstition or Maneater: a setlist uses one, each
+    can be picked, Valerie is never scheduled twice, and the rule check
+    accepts either lead-in but still catches a wrong order."""
+    import tempfile, shutil
+    import check_setlist
+    print("\nTesting Alternative Segues...")
+    all_pass = True
+
+    def check(name, ok, detail=""):
+        nonlocal all_pass
+        log_test(name, ok, detail)
+        all_pass = all_pass and ok
+
+    with open(DB_PATH, newline="", encoding="utf-8") as f:
+        songs = list(csv.DictReader(f))
+    groups = build_setlist.get_segue_groups(songs)
+    sup, man = ["Superstition", "Valerie"], ["Maneater", "Valerie"]
+    check("Both lead-ins to Valerie are read from the database", sup in groups and man in groups, str(groups))
+    titles = [s["title"] for s in songs]
+    picks = [build_setlist.pick_segue_groups(groups, titles) for _ in range(200)]
+    check("Exactly one lead-in is picked each time", all((sup in p) != (man in p) for p in picks))
+    check("Either lead-in can be picked", any(sup in p for p in picks) and any(man in p for p in picks))
+    check("Superstition is the lead-in when Maneater is unavailable",
+          sup in build_setlist.pick_segue_groups(groups, [t for t in titles if t != "Maneater"]))
+    check("No lead-in is picked when Valerie is unavailable (a yacht show)",
+          not any("Valerie" in g for g in build_setlist.pick_segue_groups(groups, [t for t in titles if t != "Valerie"])))
+
+    tmp = tempfile.mkdtemp()
+    try:
+        def segue_errors(order, cue="Bass and drums"):
+            rows = "\n".join(f"| {i} | **{t}** | X | X | 1980s | E | 100 | 3:30 | Lauren | Medium | | "
+                             f"{cue if t == 'Valerie' else 'drums'} |" for i, t in enumerate(order, 1))
+            path = os.path.join(tmp, "s.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write("# 2026-12-31 - Test\n\n- **Missing:** None\n\n## SET 1\n\n"
+                        "| # | Title | Artist | Genre | Decade | Key | BPM | Length | Lead Vocal | Energy | Rec | Intro |\n"
+                        "|---|---|---|---|---|---|---|---|---|---|---|---|\n" + rows + "\n")
+            return {r for _, r, _ in check_setlist.check_setlist(path) if r.startswith("segue")}
+        check("Superstition after Maneater → Valerie is fine",
+              not segue_errors(["Maneater", "Valerie", "Dreams", "Superstition"]))
+        check("Maneater after Superstition → Valerie is fine",
+              not segue_errors(["Superstition", "Valerie", "Dreams", "Maneater"]))
+        check("Valerie before both lead-ins is flagged",
+              "segue-order" in segue_errors(["Valerie", "Dreams", "Superstition", "Maneater"]))
+        check("A SEGUE cue is accepted after either lead-in",
+              not segue_errors(["Maneater", "Valerie"], "SEGUE Bass") and not segue_errors(["Superstition", "Valerie"], "SEGUE Bass"))
+        check("A SEGUE cue without a lead-in is flagged", "segue-cue" in segue_errors(["Dreams", "Valerie"], "SEGUE Bass"))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return all_pass
@@ -1325,6 +1394,7 @@ def main():
     form_ok = test_form_notes() and test_starters() and test_vampable() and test_detailed_sets()
     season_ok = test_seasonal()
     rules_ok = test_rules()
+    alt_segue_ok = test_alternative_segues()
     cut_chain_ok = test_cut_avoids_segue_chains()
     set_vocals_ok = test_set_vocal_balance()
     tags_ok = test_title_tags()
@@ -1345,12 +1415,13 @@ def main():
     print(f"Floor Sheet Cues + Form Notes:          {'PASS' if form_ok else 'FAIL'}")
     print(f"Seasonal Songs:                         {'PASS' if season_ok else 'FAIL'}")
     print(f"Setlist Rules (check_setlist.py):       {'PASS' if rules_ok else 'FAIL'}")
+    print(f"Alternative Segues:                     {'PASS' if alt_segue_ok else 'FAIL'}")
     print(f"Emergency Cut vs. Segue Chains:         {'PASS' if cut_chain_ok else 'FAIL'}")
     print(f"Set Vocal Balance:                      {'PASS' if set_vocals_ok else 'FAIL'}")
     print(f"Title Tags:                             {'PASS' if tags_ok else 'FAIL'}")
     print("=============================================================")
 
-    if db_ok and s1_ok and s2_ok and s3_ok and s4_ok and s5_ok and s6_ok and s7_ok and s8_ok and form_ok and season_ok and rules_ok and cut_chain_ok and set_vocals_ok and tags_ok:
+    if db_ok and s1_ok and s2_ok and s3_ok and s4_ok and s5_ok and s6_ok and s7_ok and s8_ok and form_ok and season_ok and rules_ok and alt_segue_ok and cut_chain_ok and set_vocals_ok and tags_ok:
         print("\nALL TESTS PASSED SUCCESSFULLY! ✅")
         sys.exit(0)
     else:
