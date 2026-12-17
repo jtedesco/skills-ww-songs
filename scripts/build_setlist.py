@@ -98,12 +98,27 @@ def get_segue_groups(songs):
 def pick_segue_groups(groups, available_titles):
     """The chains one setlist will use: those whose songs are all available,
     with one chosen at random wherever alternatives share a song (otherwise
-    the shared song would be scheduled once per chain)."""
+    the shared song would be scheduled once per chain).
+
+    A chain missing a song is optional: what's left of it (Miss You ->
+    Reeling in the Years -> Don't Stop, when Funkytown isn't in the yacht
+    pool) stays together about half the time, and is otherwise split up."""
     available = {t.lower() for t in available_titles}
-    usable = [g for g in groups if all(t.lower() in available for t in g)]
-    random.shuffle(usable)
+    whole, partial = [], []
+    for g in groups:
+        runs = [[]]
+        for t in g:
+            if t.lower() in available:
+                runs[-1].append(t)
+            else:
+                runs.append([])
+        if len(runs) == 1:
+            whole.append(g)
+        else:
+            partial += [r for r in runs if len(r) > 1 and random.random() < 0.5]
+    random.shuffle(whole)
     picked, used = [], set()
-    for g in usable:
+    for g in whole + partial:
         titles = {t.lower() for t in g}
         if not titles & used:
             picked.append(g)
@@ -711,6 +726,11 @@ GENRE_LEGACY_SPELLINGS = {
 # they mean exactly these two genres.
 YACHT_POOL_VALUES = {"Yacht Rock", "Classic Rock"} | set(GENRE_LEGACY_SPELLINGS)
 
+# A segue the band prefers in yacht shows: (source, destination). The
+# destination joins the yacht pool whatever its genre, but only alongside its
+# source, and the solver reaches for the pair first when filling sets.
+YACHT_PREFERRED_SEGUE = ("Maneater", "Valerie")
+
 # How each --gig-type prints on the header's Gig Type line. A yacht gig is
 # the tribute show "Brandy and the Fine Guys" (a Wannabe Weekenders show);
 # a bar gig is plain Wannabe Weekenders and needs no name.
@@ -1136,7 +1156,7 @@ def main():
         
         # Yacht rock filter
         if args.gig_type == "yacht":
-            if song["genre"] not in YACHT_POOL_VALUES:
+            if song["genre"] not in YACHT_POOL_VALUES and song["title"] != YACHT_PREFERRED_SEGUE[1]:
                 continue
                 
         # Separate into pools
@@ -1159,6 +1179,9 @@ def main():
         sys.exit(1)
     available_songs = [s for s in available_songs if s["title"].lower() not in forced_encore_titles]
     acoustic_pool = [s for s in acoustic_pool if s["title"].lower() not in forced_encore_titles]
+
+    if args.gig_type == "yacht" and YACHT_PREFERRED_SEGUE[0] not in {s["title"] for s in available_songs}:
+        available_songs = [s for s in available_songs if s["title"] != YACHT_PREFERRED_SEGUE[1]]
 
     # Calculate set structures
 
@@ -1238,6 +1261,8 @@ def main():
     for group in pick_segue_groups(segue_raw_groups, by_lower_title):
         segue_items.append(Item([by_lower_title[title.lower()] for title in group]))
         used_in_segue.update(title.lower() for title in group)
+        if args.gig_type == "yacht" and tuple(group) == YACHT_PREFERRED_SEGUE:
+            segue_items[-1].priority = 2
                 
     single_items = []
     for s in available_songs:

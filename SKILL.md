@@ -615,7 +615,8 @@ Segue groups (songs performed with no gap between them) are defined by the `orde
   | **Brown Eyed Girl** → **Hey Jealousy** | `Jon starts` | `SEGUE Jon piano, Martin to electric` |
   | **Peg** → **Second Chance** | `Alex counts us in` | `SEGUE (Cmaj7 to Cm) Jon` |
   | **Funkytown** → **Miss You** → **Reeling in the Years** → **Don't Stop** | `Jon starts` | `SEGUE Jon` → `SEGUE (E7 Resolve) JJ starts` → `SEGUE Piano` |
-- **Alternative lead-ins**: an `order_rules` cell can hold several chains separated by `|`. *Valerie* carries `Superstition -> SEGUE Valerie | Maneater -> SEGUE Valerie`: it follows one or the other, never both. `pick_segue_groups()` picks one at random per build from those whose songs are all available, and the other source plays as a standalone song. *Valerie* isn't in the yacht pool, so *Maneater* stands alone in a yacht show.
+- **Alternative lead-ins**: an `order_rules` cell can hold several chains separated by `|`. *Valerie* carries `Superstition -> SEGUE Valerie | Maneater -> SEGUE Valerie`: it follows one or the other, never both. `pick_segue_groups()` picks one at random per build from those whose songs are all available, and the other source plays as a standalone song. In a yacht show *Maneater* → *Valerie* is preferred (`YACHT_PREFERRED_SEGUE`): *Valerie* joins the yacht pool despite its genre, but only right after *Maneater*, and the solver places the pair first.
+- **Segues are a soft requirement**: the rule check warns about a broken one and never errors. When a chain is missing a song (*Funkytown* isn't in the yacht pool), keeping the rest together is optional; the builder does so about half the time.
 - **Never invent or infer segue transitions** — only use what is explicitly in `intro_notes`.
 
 ## Setlist Rules (check_setlist.py)
@@ -631,8 +632,8 @@ python3 scripts/check_setlist.py "setlists/<gig>/<gig>.md"
 | Rule | Severity | What it checks |
 | :--- | :--- | :--- |
 | `emergency-cut` | ERROR | Each main set has at least one cut (unless the header says `- **Emergency Cut:** None for this gig`); every cut is in the **back half of its set and never the closer** (`cut_window()`), and not a segue-chain song. A second cut is fine — Robert's had two. |
-| `segue-order` | ERROR | Chain members in the same set appear in `order_rules` order. |
-| `segue-cue` | ERROR | A song printing a `SEGUE…` cue has its chain predecessor directly before it. When the predecessor is cut, de-segue the cue (`Jon starts (no segue)`). |
+| `segue-order` | WARNING | Chain members in the same set appear in `order_rules` order. |
+| `segue-cue` | WARNING | A song printing a `SEGUE…` cue has its chain predecessor directly before it. When the predecessor is cut, de-segue the cue (`Jon starts (no segue)`). |
 | `duplicate` / `unknown-song` | ERROR | Every scheduled title is in the database, once. |
 | `archived` | ERROR | Nothing archived is scheduled. |
 | `seasonal` | ERROR | Seasonal songs only in season for the gig date (see Seasonal Column). |

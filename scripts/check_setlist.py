@@ -124,13 +124,13 @@ def check_setlist(md_path, csv_path=DEFAULT_CSV):
 
         for c in chains:
             if positions(c) != sorted(positions(c)) and not alternative_played(c):
-                issues.append((ERROR, "segue-order", f"{label}: {' → '.join(c)} is out of canonical order"))
+                issues.append((WARNING, "segue-order", f"{label}: {' → '.join(c)} is out of canonical order"))
         for i, r in enumerate(rows):
             if r.get("intro_notes", "").strip().upper().startswith("SEGUE"):
                 key = normalize_title(r["title"])
                 sources = {c[c.index(key) - 1] for c in chain_of.get(key, []) if c.index(key) > 0}
                 if i == 0 or normalize_title(rows[i - 1]["title"]) not in sources:
-                    issues.append((ERROR, "segue-cue",
+                    issues.append((WARNING, "segue-cue",
                                    f"{label} #{i + 1} {r['title']!r} prints a SEGUE cue but its "
                                    f"source song isn't directly before it"))
 

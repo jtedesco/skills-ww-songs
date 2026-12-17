@@ -48,7 +48,8 @@ def yacht_pool_wall_clock_hours():
     count = 0
     with open(DB_PATH, newline="", encoding="utf-8") as f:
         for s in csv.DictReader(f):
-            if (s["genre"] in build_setlist.YACHT_POOL_VALUES
+            if ((s["genre"] in build_setlist.YACHT_POOL_VALUES
+                 or s["title"] == build_setlist.YACHT_PREFERRED_SEGUE[1])
                     and s["gig_ready"] == "Yes" and s["archived"] != "Yes"
                     and s["length"].strip()):
                 m, sec = s["length"].split(":")
@@ -389,7 +390,9 @@ def test_scenario_1():
     # insufficient-music assertion below always has something to assert.
     duration = round(yacht_pool_wall_clock_hours() + 0.5, 1)
     print(f"\nTesting Scenario 1 ({duration}h Set, Yacht Rock Preference)...")
-    res = run_scenario(["--duration", str(duration), "--gig-type", "yacht"])
+    # Three sets, because past 3 hours the builder would infer four, and the
+    # yacht pool can't make four valid sets.
+    res = run_scenario(["--duration", str(duration), "--gig-type", "yacht", "--sets", "3"])
     if not res:
         return False
         
@@ -413,7 +416,7 @@ def test_scenario_1():
                    "Ride Like the Wind", "Don't Stop", "Piano Man",
                    "Don’t Stop Believing", "All Right Now", "Miss You",
                    "Hit Me with Your Best Shot", "Jenny (867-5309)",
-                   "Hold the Line", "Maneater"}
+                   "Hold the Line", "Maneater", "Valerie"}
     
     for s_idx, set_songs in enumerate(res["sets"]):
         for song in set_songs:
@@ -427,12 +430,19 @@ def test_scenario_1():
     # The cell is the merged 'Genre / Subgenre' — the band's Genre is the half
     # before the slash.
     unlabelled = [s["title"] for set_songs in res["sets"] for s in set_songs
-                  if s.get("genre", "").split(" / ")[0] not in ("Yacht Rock", "Classic Rock")]
+                  if s.get("genre", "").split(" / ")[0] not in ("Yacht Rock", "Classic Rock")
+                  and s["title"] != "Valerie"]  # in the pool as Maneater's segue, not by genre
     if unlabelled:
         all_pass = False
         log_test("Genre column populated", False, f"Blank/unexpected Genre for: {unlabelled}")
     else:
         log_test("Genre column populated on every yacht-setlist row", True)
+
+    # 1c. Valerie is only in a yacht show as the song Maneater leads into
+    stray = [set_songs for set_songs in res["sets"] for i, s in enumerate(set_songs)
+             if s["title"] == "Valerie" and (i == 0 or set_songs[i - 1]["title"] != "Maneater")]
+    all_pass = all_pass and not stray
+    log_test("Valerie only follows Maneater in a yacht show", not stray)
 
     # 2. Check duration warning
     if "INSUFFICIENT MUSIC FOR TARGET DURATION" not in res["stdout"]:
@@ -1132,8 +1142,15 @@ def test_alternative_segues():
     check("No lead-in is picked when Valerie is unavailable (a yacht show)",
           not any("Valerie" in g for g in build_setlist.pick_segue_groups(groups, [t for t in titles if t != "Valerie"])))
 
+    no_funky = [t for t in titles if t != "Funkytown"]
+    rest = ["Miss You", "Reeling in the Years", "Don't Stop"]
+    kept = [rest in build_setlist.pick_segue_groups(groups, no_funky) for _ in range(200)]
+    check("A chain missing its first song is sometimes kept together, sometimes split", any(kept) and not all(kept))
+
     tmp = tempfile.mkdtemp()
     try:
+        severities = set()
+
         def segue_errors(order, cue="Bass and drums"):
             rows = "\n".join(f"| {i} | **{t}** | X | X | 1980s | E | 100 | 3:30 | Lauren | Medium | | "
                              f"{cue if t == 'Valerie' else 'drums'} |" for i, t in enumerate(order, 1))
@@ -1142,7 +1159,9 @@ def test_alternative_segues():
                 f.write("# 2026-12-31 - Test\n\n- **Missing:** None\n\n## SET 1\n\n"
                         "| # | Title | Artist | Genre | Decade | Key | BPM | Length | Lead Vocal | Energy | Rec | Intro |\n"
                         "|---|---|---|---|---|---|---|---|---|---|---|---|\n" + rows + "\n")
-            return {r for _, r, _ in check_setlist.check_setlist(path) if r.startswith("segue")}
+            found = [(sev, r) for sev, r, _ in check_setlist.check_setlist(path) if r.startswith("segue")]
+            severities.update(sev for sev, _ in found)
+            return {r for _, r in found}
         check("Superstition after Maneater → Valerie is fine",
               not segue_errors(["Maneater", "Valerie", "Dreams", "Superstition"]))
         check("Maneater after Superstition → Valerie is fine",
@@ -1152,6 +1171,7 @@ def test_alternative_segues():
         check("A SEGUE cue is accepted after either lead-in",
               not segue_errors(["Maneater", "Valerie"], "SEGUE Bass") and not segue_errors(["Superstition", "Valerie"], "SEGUE Bass"))
         check("A SEGUE cue without a lead-in is flagged", "segue-cue" in segue_errors(["Dreams", "Valerie"], "SEGUE Bass"))
+        check("Segue rules only warn", severities == {check_setlist.WARNING}, str(severities))
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return all_pass
