@@ -48,8 +48,7 @@ def yacht_pool_wall_clock_hours():
     count = 0
     with open(DB_PATH, newline="", encoding="utf-8") as f:
         for s in csv.DictReader(f):
-            if ((s["genre"] in build_setlist.YACHT_POOL_VALUES
-                 or s["title"] == build_setlist.YACHT_PREFERRED_SEGUE[1])
+            if (s["genre"] in build_setlist.YACHT_POOL_VALUES
                     and s["gig_ready"] == "Yes" and s["archived"] != "Yes"
                     and s["length"].strip()):
                 m, sec = s["length"].split(":")
@@ -416,7 +415,7 @@ def test_scenario_1():
                    "Ride Like the Wind", "Don't Stop", "Piano Man",
                    "Don’t Stop Believing", "All Right Now", "Miss You",
                    "Hit Me with Your Best Shot", "Jenny (867-5309)",
-                   "Hold the Line", "Maneater", "Valerie"}
+                   "Hold the Line", "Maneater"}
     
     for s_idx, set_songs in enumerate(res["sets"]):
         for song in set_songs:
@@ -430,19 +429,17 @@ def test_scenario_1():
     # The cell is the merged 'Genre / Subgenre' — the band's Genre is the half
     # before the slash.
     unlabelled = [s["title"] for set_songs in res["sets"] for s in set_songs
-                  if s.get("genre", "").split(" / ")[0] not in ("Yacht Rock", "Classic Rock")
-                  and s["title"] != "Valerie"]  # in the pool as Maneater's segue, not by genre
+                  if s.get("genre", "").split(" / ")[0] not in ("Yacht Rock", "Classic Rock")]
     if unlabelled:
         all_pass = False
         log_test("Genre column populated", False, f"Blank/unexpected Genre for: {unlabelled}")
     else:
         log_test("Genre column populated on every yacht-setlist row", True)
 
-    # 1c. Valerie is only in a yacht show as the song Maneater leads into
-    stray = [set_songs for set_songs in res["sets"] for i, s in enumerate(set_songs)
-             if s["title"] == "Valerie" and (i == 0 or set_songs[i - 1]["title"] != "Maneater")]
+    # 1c. Valerie follows Maneater in bar shows, but is never in a yacht show
+    stray = any(s["title"] == "Valerie" for set_songs in res["sets"] for s in set_songs)
     all_pass = all_pass and not stray
-    log_test("Valerie only follows Maneater in a yacht show", not stray)
+    log_test("Valerie stays out of a yacht show", not stray)
 
     # 2. Check duration warning
     if "INSUFFICIENT MUSIC FOR TARGET DURATION" not in res["stdout"]:
