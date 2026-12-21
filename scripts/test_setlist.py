@@ -947,6 +947,153 @@ def test_starters():
     return all_pass
 
 
+def test_sub_labels():
+    """A sub recorded in the header's Missing line is named on every label:
+    the floor sheet's [Name] prefix, the intro cues, the form line and the
+    request list. Nobody who's out is left on any of them, whether the
+    setlist was revised (apply_substitution.py) or built fresh."""
+    print("\nTesting Sub labels ([Paul] for JJ)...")
+    import csv as csv_mod
+    import tempfile
+    all_pass = True
+
+    def check(name, ok, detail=""):
+        nonlocal all_pass
+        log_test(name, ok, detail)
+        all_pass = all_pass and ok
+
+    parse = build_setlist.parse_subs
+    check("Sub parsed, and a member without one isn't",
+          parse("David, JJ (Paul subbing on guitar)") == {"JJ": "Paul"})
+    check("Two subs parsed", parse("JJ (Paul subbing on guitar), Alex (Josh subbing on drums)")
+          == {"JJ": "Paul", "Alex": "Josh"})
+    check("No sub parsed from None", parse("None") == {})
+
+    pick = build_setlist.pick_starter
+    jj = {"JJ": "Paul"}
+    for starts, missing, subs, want in [
+        ("JJ", ["JJ"], jj, "Paul"),
+        ("JJ", ["JJ"], {}, ""),
+        ("JJ", [], {}, "JJ"),
+        ("JJ + Jon", ["David", "JJ"], jj, "Paul + Jon"),
+        ("Debo + Alex", ["Debo"], {"Debo": "Paul"}, "Paul + Alex"),
+        ("JJ + David", ["David", "JJ"], jj, ""),
+        ("David or Jon", ["David", "JJ"], jj, "Jon"),
+        ("JJ or Martin", ["JJ"], jj, "Martin"),
+        ("Guitars", ["JJ"], jj, "Guitars"),
+        ("Count", ["JJ"], jj, "Count"),
+    ]:
+        got = pick(starts, missing, subs)
+        check(f"Starter {starts!r}, out {missing}, subs {subs} -> {want!r}", got == want, f"got {got!r}")
+
+    with open(DB_PATH, encoding="utf-8", newline="") as f:
+        db = {r["title"]: r for r in csv_mod.DictReader(f)}
+
+    # The floor sheet prints a short form of some titles.
+    full_title = {r["floor_sheet_title"]: t for t, r in db.items() if r.get("floor_sheet_title")}
+
+    def labels_of(text):
+        """{title: prefix or ''} off the floor sheet."""
+        sheet = text.split(build_setlist.FLOOR_SHEET_HEADING, 1)[1].split(build_setlist.REQUEST_LIST_HEADING)[0]
+        found = {}
+        for l in sheet.split("\n"):
+            m = re.match(r'\*\*(?:<span class="starter">\[(.*?)\] </span>)?\d+\. (.*?)\*\* ', l)
+            if m:
+                title = re.sub(r"\\\*| \[.*?\]", "", m.group(2))
+                found[full_title.get(title, title)] = m.group(1) or ""
+        return sheet, found
+
+    # Revised: a real header, songs JJ starts, and one swapped in from the
+    # database whose cue itself says "JJ starts".
+    rows = ["Working for the Weekend", "Free Ride", "Listen to the Music", "Reeling in the Years",
+            "Take It Easy", "Lights", "Roll with the Changes"]
+    with tempfile.TemporaryDirectory() as tmp:
+        path = os.path.join(tmp, "2027-01-23 - Sub Test.md")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write("# 2027-01-23 - Sub Test\n\n- **Missing:** David, JJ (Paul subbing on guitar)\n"
+                    "- **Breaks:** None\n\n## SET 1\n\n" + build_setlist.TABLE_HEADER + "\n"
+                    + build_setlist.TABLE_DIVIDER + "\n")
+            for n, t in enumerate(rows, 1):
+                s = dict(db[t], backup_vocals=[])
+                f.write(build_setlist.format_md_row(s, n) + "\n")
+            f.write("\n**Set 1 Music Duration**: 0:00\n" + "-" * 40 + "\n")
+        cmd = [sys.executable, os.path.join(SCRIPT_DIR, "apply_substitution.py"), path]
+        for step, extra in (("revision", ["--swap", "Lights", "Rock This Town"]),
+                            ("second revision", ["--set-length", "Free Ride", "3:00"])):
+            res = subprocess.run(cmd + extra, capture_output=True, text=True)
+            if res.returncode:
+                check(f"apply_substitution.py ran ({step})", False, res.stderr[-400:])
+                return False
+            with open(path, encoding="utf-8") as f:
+                text = f.read()
+            sheet, labels = labels_of(text)
+            for t in ("Free Ride", "Listen to the Music", "Reeling in the Years", "Rock This Town"):
+                check(f"[Paul] before {t} ({step})", labels.get(t) == "Paul", f"labels: {labels}")
+            check(f"Martin keeps his own label ({step})", labels.get("Take It Easy") == "Martin", str(labels))
+            check(f"Cue and form line name the sub ({step})",
+                  "Paul starts" in sheet and "Gtr solo (Paul)" in sheet, sheet)
+            body = text.split("## SET 1", 1)[1]
+            check(f"JJ is on no cue, label or request ({step})", not re.search(r"\bJJ\b", body),
+                  str([l for l in body.split("\n") if re.search(r"\bJJ\b", l)]))
+            check(f"Header still records the sub ({step})",
+                  "- **Missing:** David, JJ (Paul subbing on guitar)" in text)
+
+    # A member with a sub is still out: Martin's vocals get covered on a revision too.
+    import apply_substitution
+    check("Martin with a sub still counts as out",
+          apply_substitution.parse_missing(["- **Missing:** Martin (Sam subbing on guitar)"]) == (True, False))
+
+    # Built fresh, for every member who can have a sub.
+    def out_songs(name):
+        return {t for t, r in db.items() if build_setlist.cut_without(r, missing=[name])}
+
+    builds = [
+        (["--sub", "JJ", "Paul", "--david-out"], "David, JJ (Paul subbing on guitar)"),
+        (["--sub", "jj", "Paul"], "JJ (Paul subbing on guitar)"),
+        (["--jj-out"], "JJ"),
+        (["--sub", "Alex", "Josh", "--sub", "Debo", "Paul"], "Debo (Paul subbing on bass), Alex (Josh subbing on drums)"),
+        (["--sub", "Martin", "Sam"], "Martin (Sam subbing on guitar)"),
+        (["--sub", "David", "Sam"], "David (Sam subbing on keys)"),
+        (["--debo-out", "--bass-sub", "Paul"], "Debo (Paul subbing on bass)"),
+        (["--debo-out"], "Debo"),
+    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        for flags, header in builds:
+            name = "build " + " ".join(flags)
+            res = subprocess.run([sys.executable, BUILDER_PATH, "--duration", "3", "--breaks", "none"] + flags,
+                                 capture_output=True, text=True, cwd=SCRIPT_DIR)
+            if res.returncode:
+                check(f"Builder ran ({name})", False, res.stderr[-400:])
+                all_pass = False
+                continue
+            text = res.stdout
+            check(f"Header says {header!r}", f"- **Missing:** {header}\n" in text)
+            _, labels = labels_of(text)
+            missing = [p.split("(")[0].strip() for p in header.split(",")]
+            subs = parse(header)
+            wrong = {t: got for t, got in labels.items()
+                     if got != pick(db[t].get("starts", ""), missing, subs)}
+            check(f"Every starter label is right ({name})", bool(labels) and not wrong, str(wrong))
+            body = text.split("## SET 1", 1)[1]
+            left = [l for l in body.split("\n") for m in subs
+                    if re.search(rf"\b{m}\b", l) and f"(for {m})" not in l]
+            check(f"Nobody with a sub is still named ({name})", not left, str(left))
+            cut = set().union(*(out_songs(m) for m in missing))
+            check(f"Songs the missing members are needed for are left out ({name})",
+                  not [t for t in cut if f"**{t}**" in body], str(cut))
+            path = os.path.join(tmp, "2027-01-23 - Built.md")
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            import check_setlist
+            errors = [i for i in check_setlist.check_setlist(path) if i[0] == check_setlist.ERROR]
+            check(f"Rule check has no errors ({name})", not errors, str(errors))
+
+    for flags in (["--sub", "Lauren", "Kim"], ["--sub", "JJ", "Paul", "--sub", "JJ", "Sam"], ["--sub", "JJ", "Paul (maybe)"]):
+        res = subprocess.run([sys.executable, BUILDER_PATH] + flags, capture_output=True, text=True, cwd=SCRIPT_DIR)
+        check(f"Builder refuses {' '.join(flags)}", res.returncode != 0 and "--sub" in res.stderr, res.stderr[-300:])
+    return all_pass
+
+
 def test_vampable():
     """A song marked vampable in songs_metadata.csv prints an escaped asterisk
     after its title on the floor sheet, and the legend explains it, but only
@@ -1415,6 +1562,7 @@ def main():
     cut_chain_ok = test_cut_avoids_segue_chains()
     set_vocals_ok = test_set_vocal_balance()
     tags_ok = test_title_tags()
+    subs_ok = test_sub_labels()
 
     print("\n=============================================================")
     print("TEST SUITE SUMMARY")
@@ -1436,6 +1584,7 @@ def main():
     print(f"Emergency Cut vs. Segue Chains:         {'PASS' if cut_chain_ok else 'FAIL'}")
     print(f"Set Vocal Balance:                      {'PASS' if set_vocals_ok else 'FAIL'}")
     print(f"Title Tags:                             {'PASS' if tags_ok else 'FAIL'}")
+    print(f"Sub Labels:                             {'PASS' if subs_ok else 'FAIL'}")
     print("=============================================================")
 
     if db_ok and s1_ok and s2_ok and s3_ok and s4_ok and s5_ok and s6_ok and s7_ok and s8_ok and form_ok and season_ok and rules_ok and alt_segue_ok and cut_chain_ok and set_vocals_ok and tags_ok:

@@ -47,7 +47,7 @@ from build_setlist import (
     playlist_links_bullet, PLAYLIST_BULLET_PREFIX,
     TRANSITION_BUFFER_SECONDS,
     parse_shade_label, assign_shade_block, shade_starts, strip_shade_markers,
-    parse_tag_label,
+    parse_tag_label, parse_subs, apply_subs,
     in_season, cut_without,
     vocal_targets, format_set_vocal_balance, SET_VOCAL_BALANCE_ROW,
 )
@@ -146,14 +146,8 @@ def parse_missing(header_lines):
     """Read the '- **Missing:** Martin, Debo' header line so a brand-new
     song introduced via --swap gets the same lineup substitution already
     baked into every other song already in the setlist."""
-    martin_out = david_out = False
-    for l in header_lines:
-        s = l.strip()
-        if s.startswith("- **Missing:**"):
-            names = [n.strip() for n in s.split("**Missing:**", 1)[1].split(",")]
-            martin_out = "Martin" in names
-            david_out = "David" in names
-    return martin_out, david_out
+    names = parse_missing_names(header_lines)
+    return "Martin" in names, "David" in names
 
 
 def parse_missing_names(header_lines):
@@ -169,6 +163,16 @@ def parse_missing_names(header_lines):
                 return []
             return [part.split("(")[0].strip() for part in raw.split(",") if part.split("(")[0].strip()]
     return []
+
+
+def parse_header_subs(header_lines):
+    """{'JJ': 'Paul'} from '- **Missing:** David, JJ (Paul subbing on guitar)'.
+    The header is where a sub is recorded; the floor sheet's [Name] prefixes,
+    the intro cues and the request list all take the name from here."""
+    for l in header_lines:
+        if l.strip().startswith("- **Missing:**"):
+            return parse_subs(l.split("**Missing:**", 1)[1])
+    return {}
 
 
 BREAKS_BULLET_RE = re.compile(
@@ -313,7 +317,7 @@ def parse_md(md_path):
     return header_lines, sections, target_duration
 
 
-def build_new_song(by_title, title, martin_out, david_out):
+def build_new_song(by_title, title, martin_out, david_out, missing=()):
     """Look up a brand-new song (introduced via --swap) from the database
     and apply the same Martin/David-out substitution rules build_setlist.py
     applies, so it matches the lineup already baked into the rest of the
@@ -324,8 +328,9 @@ def build_new_song(by_title, title, martin_out, david_out):
         sys.exit(1)
     song = dict(by_title[key])
     notes = song.get("substitution_notes", "")
-    for out, name in ((martin_out, "Martin"), (david_out, "David")):
-        if out and cut_without(song, martin_out=(name == "Martin"), david_out=(name == "David")):
+    out = (["Martin"] if martin_out else []) + (["David"] if david_out else [])
+    for name in out + [m for m in missing if m not in out]:
+        if cut_without(song, missing=[name]):
             print(f"Error: {title!r} requires {name} per the database and can't be added — {name} is out for this gig.", file=sys.stderr)
             sys.exit(1)
     if martin_out and song["lead_vocals"] == "Martin":
@@ -342,7 +347,7 @@ def build_new_song(by_title, title, martin_out, david_out):
     return song
 
 
-def apply_ops(sections, swaps, removes, adds, by_title, martin_out, david_out):
+def apply_ops(sections, swaps, removes, adds, by_title, martin_out, david_out, missing=()):
     """Mutate each section's row list in place per --swap/--remove/--add.
     Existing (untouched) rows keep whatever lead/backup vocals are already
     printed (already lineup-correct); a --swap's replacement and a --add
@@ -371,7 +376,7 @@ def apply_ops(sections, swaps, removes, adds, by_title, martin_out, david_out):
         for sec in sections:
             for i, row in enumerate(sec["rows"]):
                 if normalize_title(row["title"]) == normalize_title(old):
-                    sec["rows"][i] = build_new_song(by_title, new, martin_out, david_out)
+                    sec["rows"][i] = build_new_song(by_title, new, martin_out, david_out, missing)
                     found = True
                     break
             if found:
@@ -385,7 +390,7 @@ def apply_ops(sections, swaps, removes, adds, by_title, martin_out, david_out):
         for sec in sections:
             for i, row in enumerate(sec["rows"]):
                 if normalize_title(row["title"]) == normalize_title(before):
-                    sec["rows"].insert(i, build_new_song(by_title, title, martin_out, david_out))
+                    sec["rows"].insert(i, build_new_song(by_title, title, martin_out, david_out, missing))
                     found = True
                     break
             if found:
@@ -650,12 +655,14 @@ def render_md(header_lines, sections, songs_by_section, all_songs, by_title, bre
     out.extend(render_floor_sheet_lines(floor_blocks, display_title=floor_title,
                                         form_notes=floor_form, starts=floor_starts,
                                         vampable=floor_vampable,
-                                        missing=parse_missing_names(header_lines)))
+                                        missing=parse_missing_names(header_lines),
+                                        subs=parse_header_subs(header_lines)))
 
     out.append("")
     martin_out, david_out = parse_missing(header_lines)
     out.extend(render_request_list_lines(all_songs, scheduled_titles, parse_gig_date(header_lines),
-                                         martin_out, david_out))
+                                         martin_out, david_out, subs=parse_header_subs(header_lines),
+                                         missing=parse_missing_names(header_lines)))
 
     stats = render_stats_lines(total_songs, total_music, total_trans, break_seconds, target_str, all_scheduled)
     i = out.index("<<STATS>>")
@@ -760,12 +767,18 @@ def main():
     martin_out, david_out = parse_missing(header_lines)
 
     apply_ops(sections, [tuple(s) for s in args.swap], args.remove, [tuple(a) for a in args.add],
-              by_title, martin_out, david_out)
+              by_title, martin_out, david_out, parse_missing_names(header_lines))
     check_no_duplicates(sections)
     check_seasons(sections, by_title, header_lines)
     enrich_static_fields(sections, by_title)
     if args.refresh_intro_notes:
         refresh_intro_notes(sections, by_title)
+    # After any swap or refresh, so a cue fresh from the database ("JJ starts")
+    # names the sub too, and before the absent-member check reads the cues.
+    subs = parse_header_subs(header_lines)
+    for sec in sections:
+        for row in sec["rows"]:
+            row["intro_notes"] = apply_subs(row["intro_notes"], subs)
     apply_length_overrides(sections, [tuple(s) for s in args.set_length])
 
     # Shading runs last, against the post-edit running order: a --shade range

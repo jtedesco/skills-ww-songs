@@ -50,17 +50,21 @@ def format_transition_buffer_label():
     return f"{TRANSITION_BUFFER_SECONDS}s/song"
 
 
-def cut_without(song, martin_out=False, david_out=False):
+def cut_without(song, martin_out=False, david_out=False, missing=()):
     """True if `song` can't be played with this lineup, per its
     substitution_notes. Any note that names a missing member and says "Cut
     song" counts — not only the "If David is out: Cut song" form. Ventura
     Highway's note is "Requires Martin, David AND JJ ... Cut song if any of
     them is out", which the narrower startswith() test every caller used to
-    have missed, so it was scheduled at Local Bar & Grill with Martin out."""
+    have missed, so it was scheduled at Local Bar & Grill with Martin out.
+
+    `missing` names anyone else who is out (JJ, Debo, Alex). A sub doesn't
+    rescue a "Cut song": that note means nobody can cover the part."""
     notes = song.get("substitution_notes", "") or ""
     if "cut song" not in notes.lower():
         return False
-    return (martin_out and "Martin" in notes) or (david_out and "David" in notes)
+    out = set(missing) | ({"Martin"} if martin_out else set()) | ({"David"} if david_out else set())
+    return any(re.search(rf"\b{re.escape(name)}\b", notes) for name in out)
 
 
 def parse_covering_vocalist(notes, default):
@@ -468,20 +472,75 @@ def is_stats_line(line):
     return line.startswith(STATS_TOTALS_PREFIX) or line.startswith(STATS_VOCALS_PREFIX)
 
 
-def render_request_list_lines(all_songs, scheduled_titles, gig_date=None, martin_out=False, david_out=False):
+# "JJ (Paul subbing on guitar)" in the header's Missing line. The one place a
+# sub is recorded; every printed name is derived from it.
+_SUB_ENTRY = re.compile(r"([\w'-]+)\s*\(\s*([\w'-]+(?: [\w'-]+)*?)\s+subbing\b", re.I)
+
+
+# Who can be out with a sub, in the order the Missing line lists them, and the
+# part the sub plays. Lauren and Jon aren't here: nothing in the solver can
+# replace a whole set of their leads.
+SUB_PARTS = {"Martin": "guitar", "David": "keys", "JJ": "guitar", "Debo": "bass", "Alex": "drums"}
+
+
+def format_missing_field(missing_names, subs=None):
+    """The header's Missing line: 'David, JJ (Paul subbing on guitar)'.
+    The inverse of parse_subs()."""
+    subs = subs or {}
+    return ", ".join(f"{n} ({subs[n]} subbing on {SUB_PARTS[n]})" if n in subs else n
+                     for n in missing_names) or "None"
+
+
+def parse_subs(missing_field):
+    """{'JJ': 'Paul'} from 'David, JJ (Paul subbing on guitar)'. A member
+    listed without a sub (David here) isn't in the result."""
+    return {m.group(1): m.group(2) for m in _SUB_ENTRY.finditer(missing_field or "")}
+
+
+def apply_subs(text, subs):
+    """Print the sub's name wherever a label or cue names the member they're
+    covering: 'JJ starts' -> 'Paul starts', 'Debo + Alex' -> 'Paul + Alex'.
+    One pass, so one swap can't feed another."""
+    if not text or not subs:
+        return text
+    names = "|".join(re.escape(n) for n in subs)
+    return re.sub(rf"\b({names})\b", lambda m: subs[m.group(1)], text)
+
+
+def pick_starter(starts, missing=(), subs=None):
+    """Who the floor sheet's [Name] prefix prints. 'David or Jon' takes the
+    first option whose people are all at the gig, then the first a sub makes
+    playable (under the sub's name). '' when nobody named will be there."""
+    subs = subs or {}
+    options = [w.strip() for w in (starts or "").split(" or ") if w.strip()]
+    names = lambda who, people: any(re.search(rf"\b{re.escape(p)}\b", who) for p in people)
+    uncovered = [m for m in missing if m not in subs]
+    for absent in (list(missing) + list(subs), uncovered):
+        for who in options:
+            if not names(who, absent):
+                return apply_subs(who, subs)
+    return ""
+
+
+def render_request_list_lines(all_songs, scheduled_titles, gig_date=None, martin_out=False, david_out=False,
+                              subs=None, missing=()):
     """The last page: one flat table of every song the band could play on
     request — gig-ready, not archived, not on tonight's setlist, in season
     for the gig date (SEASON_MONTHS), and playable with tonight's lineup
     (cut_without). Alphabetical, numbered 1..N.
 
     Columns are REQUEST_TABLE_COLUMNS: only what it takes to start a song on
-    the spot (key, BPM, intro cue). render_pdf.py sets it compact."""
+    the spot (key, BPM, intro cue). render_pdf.py sets it compact.
+
+    `subs` ({'JJ': 'Paul'}, see parse_subs) puts the sub's name in any cue
+    that names the member they cover. `missing` is everyone who's out, so a
+    song cut without JJ isn't offered either."""
     scheduled_lower = {t.lower() for t in scheduled_titles}
     songs = sorted(
         (s for s in all_songs
          if s.get("gig_ready") == "Yes" and s.get("archived") != "Yes"
          and s["title"].lower() not in scheduled_lower and in_season(s, gig_date)
-         and not cut_without(s, martin_out, david_out)),
+         and not cut_without(s, martin_out, david_out, missing)),
         key=lambda s: s["title"].lower())
 
     # The database files "The" bands as "Black Pumas, The" so they sort by
@@ -496,7 +555,7 @@ def render_request_list_lines(all_songs, scheduled_titles, gig_date=None, martin
     for n, song in enumerate(songs, 1):
         bpm = "" if song.get("bpm") in (None, "") else song["bpm"]
         cells = [str(n), f"**{song['title']}**", spoken(song["artist"]), song.get("key", ""), str(bpm),
-                 song.get("intro_notes", "")]
+                 apply_subs(song.get("intro_notes", ""), subs)]
         lines.append("| " + " | ".join(cells) + " |")
     if not songs:
         lines.append("*Everything gig-ready is already on the setlist.*")
@@ -530,7 +589,7 @@ def floor_intro_cue(intro):
 
 
 def render_floor_sheet_lines(blocks, display_title=None, form_notes=None, starts=None, missing=(),
-                             vampable=None):
+                             vampable=None, subs=None):
     """A single large-font page of the whole running order, meant to be torn
     off and taped to the stage floor — read at a glance from standing height,
     not studied. Deliberately carries only what's useful mid-song-change:
@@ -573,7 +632,10 @@ def render_floor_sheet_lines(blocks, display_title=None, form_notes=None, starts
     column, printed as a small [Name] before the song's number. Same resolver
     arrangement as `display_title`. "David or Jon" prints the first of them not
     in `missing`. A song with no value prints no prefix, and neither does one
-    naming only someone in `missing`, who won't be there to start it.
+    naming only someone in `missing` with no sub, who won't be there to start it.
+
+    `subs` ({'JJ': 'Paul'}, see parse_subs) is who covers for whom: the
+    prefix, intro cue and form line all print the sub's name instead.
 
     `vampable` says whether a song's intro can be vamped (looped while the
     band talks or waits), from songs_metadata.csv's `vampable` column ("Yes").
@@ -615,7 +677,7 @@ def render_floor_sheet_lines(blocks, display_title=None, form_notes=None, starts
             key = str(song.get("key") or "").strip() or "-"
             bpm = song.get("bpm")
             bpm_str = str(bpm).strip() if bpm not in (None, "") else "-"
-            intro = str(song.get("intro_notes") or "").strip()
+            intro = apply_subs(str(song.get("intro_notes") or "").strip(), subs)
             # Key/BPM stay in the small tier. Folding them into the bold with
             # the title reads better in isolation but costs ~2pt of title size
             # to still fit one page, and the title is what actually gets read
@@ -628,8 +690,7 @@ def render_floor_sheet_lines(blocks, display_title=None, form_notes=None, starts
             # tables use, so render_pdf.py shades this page off one rule. No
             # visible label here: the block name is already printed once in
             # the set table, and every character on this page costs type size.
-            who = next((w for w in starts(song).split(" or ")
-                        if w and not any(re.search(rf"\b{re.escape(name)}\b", w) for name in missing)), "")
+            who = pick_starter(starts(song), missing, subs)
             # The space stays inside the span, at the prefix's size: a title-
             # sized one costs enough width to wrap a long title.
             prefix = f'<span class="starter">[{html.escape(who, quote=False)}] </span>' if who else ""
@@ -648,7 +709,7 @@ def render_floor_sheet_lines(blocks, display_title=None, form_notes=None, starts
             # its own block, which silently loses the shading (the <p> renders
             # unshaded and the comment is dropped downstream). A trailing one
             # stays inside the <p>, where render_pdf.py can find it.
-            form = form_notes(song)
+            form = apply_subs(form_notes(song), subs)
             if form:
                 # Escaped: this is free text from the CSV going into raw HTML.
                 line += f' <span class="form">{html.escape(form, quote=False)}</span>'
@@ -989,7 +1050,10 @@ def main():
     parser.add_argument("--martin-out", action="store_true", help="Martin is out (David covers lead/backups, Martin-required songs cut per database)")
     parser.add_argument("--david-out", action="store_true", help="David is out (Lauren covers David's lead parts, keys/marimba omitted/covered)")
     parser.add_argument("--debo-out", action="store_true", help="Debo is out (non-vocal role — only affects the header's Missing field and the bass-coverage note)")
-    parser.add_argument("--bass-sub", type=str, default=None, help="Name of a substitute bass player covering for Debo (e.g. --bass-sub Paul). Only meaningful with --debo-out; overrides the default 'David switches to bass' note.")
+    parser.add_argument("--bass-sub", type=str, default=None, help="Name of a substitute bass player covering for Debo (e.g. --bass-sub Paul). Only meaningful with --debo-out. Same as --sub Debo Paul.")
+    parser.add_argument("--jj-out", action="store_true", help="JJ is out with nobody covering (use --sub JJ NAME when someone is)")
+    parser.add_argument("--sub", nargs=2, action="append", default=[], metavar=("MEMBER", "NAME"),
+                        help=f"MEMBER is out and NAME plays their part (repeatable, e.g. --sub JJ Paul). Marks the member out, so no --*-out flag is needed. MEMBER is one of: {', '.join(SUB_PARTS)}. The sub plays; they don't sing, so Martin's and David's vocals are still covered by the band.")
     parser.add_argument("--shade", nargs=3, action="append", default=[],
                         metavar=("FIRST", "LAST", "LABEL"),
                         help="Shade the run of songs from FIRST to LAST (inclusive) as one named block, in both the set table and the floor sheet (repeatable, e.g. --shade \"Brandy\" \"Brown Eyed Girl\" \"Girls' Names\"). Both endpoints must be in the same set.")
@@ -1020,6 +1084,24 @@ def main():
     if args.bass_sub and not args.debo_out:
         print("Error: --bass-sub only makes sense with --debo-out (there's nothing to substitute for otherwise)", file=sys.stderr)
         sys.exit(1)
+
+    # Everyone who's out, and who covers for them. --sub marks its member out.
+    subs = {"Debo": args.bass_sub} if args.bass_sub else {}
+    for member, name in args.sub:
+        known = {m.lower(): m for m in SUB_PARTS}.get(member.strip().lower())
+        if not known:
+            parser.error(f"--sub: {member!r} can't have a sub; use one of {', '.join(SUB_PARTS)}")
+        if known in subs:
+            parser.error(f"--sub: {known} already has a sub ({subs[known]})")
+        subs[known] = name.strip()
+    args.martin_out = args.martin_out or "Martin" in subs
+    args.david_out = args.david_out or "David" in subs
+    out_flags = {"Martin": args.martin_out, "David": args.david_out, "JJ": args.jj_out, "Debo": args.debo_out}
+    missing_names = [m for m in SUB_PARTS if out_flags.get(m) or m in subs]
+    missing_field = format_missing_field(missing_names, subs)
+    if parse_subs(missing_field) != subs:
+        # Every later revision reads the sub back out of the header.
+        parser.error(f"--sub: names must be plain words, got {sorted(subs.values())}")
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
     db_path = os.path.join(script_dir, "..", "songs_metadata.csv")
@@ -1119,6 +1201,13 @@ def main():
         if song["gig_ready"] != "Yes" and not args.include_not_ready:
             continue
             
+        # Cut for anyone else who's out (Ventura Highway needs JJ himself).
+        if cut_without(song, missing=missing_names):
+            continue
+
+        # Cues name whoever is playing tonight ("JJ starts" -> "Paul starts").
+        song["intro_notes"] = apply_subs(song.get("intro_notes", ""), subs)
+
         # Martin Out rules: any song whose substitution_notes says it must be
         # cut without Martin (e.g. requires his acoustic guitar) is dropped
         # from the pool entirely, driven by the database rather than a
@@ -1722,14 +1811,6 @@ def main():
     else:
         duration_field = f"{num_sets} sets (~{int(target_set_seconds / 60)} min each), {args.duration:g} hrs total"
 
-    missing_names = []
-    if args.martin_out: missing_names.append("Martin")
-    if args.david_out: missing_names.append("David")
-    if args.debo_out: missing_names.append("Debo")
-    missing_field = ", ".join(missing_names) if missing_names else "None"
-    if args.debo_out and args.bass_sub:
-        missing_field += f" ({args.bass_sub} subbing on bass)"
-
     labeled_sections = [(f"Set {i+1}", ss) for i, ss in enumerate(sets_songs)]
     if encores:
         labeled_sections.append(("Encores", encores))
@@ -1880,13 +1961,13 @@ def main():
         floor_blocks.append(("ENCORES", encores))
 
     md()
-    missing_names = [name for name, out in (("Martin", args.martin_out), ("David", args.david_out)) if out]
-    for line in render_floor_sheet_lines(floor_blocks, missing=missing_names):
+    for line in render_floor_sheet_lines(floor_blocks, missing=missing_names, subs=subs):
         md(line)
 
     md()
     for line in render_request_list_lines(all_songs, scheduled_titles, args.date,
-                                          args.martin_out, args.david_out):
+                                          args.martin_out, args.david_out, subs=subs,
+                                          missing=missing_names):
         md(line)
 
     # ---------------------------------------------------------------

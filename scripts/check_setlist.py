@@ -164,10 +164,9 @@ def check_setlist(md_path, csv_path=DEFAULT_CSV):
     if requests is not None:
         # Active = playable tonight: gig-ready, not archived, in season, and
         # not cut for whoever is out.
-        m_out, d_out = "Martin" in missing, "David" in missing
         active = {normalize_title(s["title"]): s["title"] for s in all_songs
                   if s.get("gig_ready") == "Yes" and s.get("archived") != "Yes" and in_season(s, gig_date)
-                  and not cut_without(s, m_out, d_out)}
+                  and not cut_without(s, missing=missing)}
         req = {normalize_title(t): t for t in requests}
         both = seen & set(req)
         if both:

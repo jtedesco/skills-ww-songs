@@ -333,6 +333,75 @@
           "type": "rule_check"
         }
       ]
+    },
+    {
+      "name": "Scenario 13: A sub is named on every label",
+      "input_parameters": {
+        "base": "any committed setlist with a FLOOR SHEET that schedules songs JJ starts (songs_metadata.csv `starts`), such as Free Ride and Reeling in the Years",
+        "tool": "apply_substitution.py",
+        "operations": "set the header to '- **Missing:** David, JJ (Paul subbing on guitar)', then --swap in Rock This Town"
+      },
+      "validation_criteria": [
+        {
+          "id": "sub_starter_prefix",
+          "assertion": "Verify every song whose `starts` value names JJ prints the sub in its floor sheet prefix ('[Paul]', or '[Paul + Jon]' for a shared start), and never '[JJ]' or no prefix at all.",
+          "type": "sub_labels"
+        },
+        {
+          "id": "other_starters_unchanged",
+          "assertion": "Verify songs started by members who are present keep their own prefix ('[Martin]', '[Count]', '[Guitars]'), and a song started only by a member who is out with no sub (David) prints no prefix.",
+          "type": "sub_labels"
+        },
+        {
+          "id": "sub_named_in_cues",
+          "assertion": "Verify cues and form lines that name JJ in the database name Paul instead ('Paul starts', 'Gtr solo (Paul)'), on the set tables, the floor sheet and the request list, so JJ appears nowhere below the header block.",
+          "type": "sub_labels"
+        },
+        {
+          "id": "sub_survives_revision",
+          "assertion": "Verify the labels are unchanged after a second, unrelated apply_substitution.py run.",
+          "type": "sub_labels"
+        },
+        {
+          "id": "sub_not_in_database",
+          "assertion": "Verify songs_metadata.csv is unchanged: a sub is per-gig and lives only in the setlist's Missing line.",
+          "type": "sub_labels"
+        }
+      ]
+    },
+    {
+      "name": "Scenario 14: New setlist built with a sub",
+      "input_parameters": {
+        "duration": 3,
+        "breaks": "none",
+        "david_out": true,
+        "sub": [
+          "JJ",
+          "Paul"
+        ]
+      },
+      "validation_criteria": [
+        {
+          "id": "sub_build_header",
+          "assertion": "Verify build_setlist.py --david-out --sub JJ Paul writes the header line '- **Missing:** David, JJ (Paul subbing on guitar)' with no hand edit.",
+          "type": "sub_labels"
+        },
+        {
+          "id": "sub_build_labels",
+          "assertion": "Verify every scheduled song whose `starts` value is JJ prints '[Paul]' on the floor sheet, and JJ appears nowhere below the header block, including the request list.",
+          "type": "sub_labels"
+        },
+        {
+          "id": "sub_build_cut_songs",
+          "assertion": "Verify songs whose substitution_notes say to cut them without JJ or David (Ventura Highway) are on neither the setlist nor the request list.",
+          "type": "sub_labels"
+        },
+        {
+          "id": "sub_build_rule_check",
+          "assertion": "Run scripts/check_setlist.py on the generated .md and verify it reports no ERRORs.",
+          "type": "rule_check"
+        }
+      ]
     }
   ]
 }
