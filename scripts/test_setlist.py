@@ -1482,6 +1482,61 @@ def test_set_vocal_balance():
     return all_pass
 
 
+def test_gig_cues():
+    """An intro cue written for one gig survives a revision wherever the song
+    is printed. Quigley's has David out, and the database's cue for Rikki
+    starts with David. Run on a scratch copy."""
+    print("\nTesting Per-Gig Intro Cues...")
+    all_pass = True
+
+    def check(name, ok, detail=""):
+        nonlocal all_pass
+        log_test(name, ok, detail)
+        all_pass = all_pass and ok
+
+    stem = "2027-01-23 Quigley's Irish Pub"
+    work = tempfile.mkdtemp(prefix="ww_test_cues_")
+    md = os.path.join(work, stem + ".md")
+    song, cue = "Rikki Don't Lose That Number", "Keys straight in (test cue)"
+    sub = os.path.join(SCRIPT_DIR, "apply_substitution.py")
+
+    def run(*a):
+        res = subprocess.run([sys.executable, sub, md, *a], capture_output=True, text=True)
+        if res.returncode:
+            check(f"apply_substitution.py ran {a}", False, res.stderr[-300:])
+
+    def row(title, requests):
+        with open(md, encoding="utf-8") as f:
+            sets, _, page = f.read().partition("## REQUEST LIST")
+        return next((l for l in (page if requests else sets).split("\n")
+                     if l.startswith("| ") and f"**{title}**" in l), "")
+
+    try:
+        with open(os.path.join(SCRIPT_DIR, "..", "setlists", stem, stem + ".md"), encoding="utf-8") as f:
+            text = f.read()
+        head, _, page = text.partition("## REQUEST LIST")
+        page = "\n".join(l.rsplit("|", 2)[0] + f"| {cue} |" if f"**{song}**" in l else l for l in page.split("\n"))
+        with open(md, "w", encoding="utf-8") as f:
+            f.write(head + "## REQUEST LIST" + page)
+        check("Setup: the cue is on the request list", cue in row(song, True), row(song, True))
+        run("--set-length", "Hook", "5:00")
+        check("An unrelated edit keeps a request-list cue", cue in row(song, True), row(song, True))
+        run("--add", song, "Hook")
+        check("Moving it into a set keeps the cue", cue in row(song, False), row(song, False))
+        run("--remove", song)
+        check("Moving it back doesn't name an absent member",
+              cue in row(song, True) and "David" not in row(song, True), row(song, True))
+        run("--refresh-intro-notes")
+        check("--refresh-intro-notes replaces it", row(song, True) and cue not in row(song, True), row(song, True))
+        run("--remove", "Hook")
+        with open(os.path.join(SCRIPT_DIR, "..", "songs_metadata.csv"), encoding="utf-8", newline="") as f:
+            hook = next(r["intro_notes"] for r in csv.DictReader(f) if r["title"] == "Hook")
+        check("A song leaving a set gets the database's cue", f"| {hook} |" in row("Hook", True), row("Hook", True))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return all_pass
+
+
 def test_title_tags():
     """A per-gig title tag ('Valerie [Band Intros]') prints after the title on
     the set table and the floor sheet, survives a later revision, and comes off
@@ -1562,6 +1617,7 @@ def main():
     cut_chain_ok = test_cut_avoids_segue_chains()
     set_vocals_ok = test_set_vocal_balance()
     tags_ok = test_title_tags()
+    cues_ok = test_gig_cues()
     subs_ok = test_sub_labels()
 
     print("\n=============================================================")
@@ -1584,10 +1640,11 @@ def main():
     print(f"Emergency Cut vs. Segue Chains:         {'PASS' if cut_chain_ok else 'FAIL'}")
     print(f"Set Vocal Balance:                      {'PASS' if set_vocals_ok else 'FAIL'}")
     print(f"Title Tags:                             {'PASS' if tags_ok else 'FAIL'}")
+    print(f"Per-Gig Intro Cues:                     {'PASS' if cues_ok else 'FAIL'}")
     print(f"Sub Labels:                             {'PASS' if subs_ok else 'FAIL'}")
     print("=============================================================")
 
-    if db_ok and s1_ok and s2_ok and s3_ok and s4_ok and s5_ok and s6_ok and s7_ok and s8_ok and form_ok and season_ok and rules_ok and alt_segue_ok and cut_chain_ok and set_vocals_ok and tags_ok:
+    if db_ok and s1_ok and s2_ok and s3_ok and s4_ok and s5_ok and s6_ok and s7_ok and s8_ok and form_ok and season_ok and rules_ok and alt_segue_ok and cut_chain_ok and set_vocals_ok and tags_ok and cues_ok:
         print("\nALL TESTS PASSED SUCCESSFULLY! ✅")
         sys.exit(0)
     else:

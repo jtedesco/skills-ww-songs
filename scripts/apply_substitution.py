@@ -444,6 +444,42 @@ def refresh_intro_notes(sections, by_title):
     print(f"✅ Refreshed {changed} intro note(s) from songs_metadata.csv", file=sys.stderr)
 
 
+def parse_request_cues(md_path):
+    """{normalized title: intro cue} as printed on the REQUEST LIST, which
+    parse_md() drops because the page is rebuilt. Blank cues are left out."""
+    cues, col = {}, None
+    with open(md_path, "r", encoding="utf-8") as f:
+        _, _, page = f.read().partition(f"\n{REQUEST_LIST_HEADING}\n")
+    for l in page.split("\n"):
+        if l.startswith("## "):
+            break
+        if l.startswith("| #"):
+            col = {name.strip(): i for i, name in enumerate(l.split("|")[1:-1])}
+        elif col and l.startswith("|") and not l.startswith("|--"):
+            cells = [c.strip() for c in l.split("|")[1:-1]]
+            cue = _cell(cells, col, "Intro")
+            if cue:
+                cues[normalize_title(strip_row_title(_cell(cells, col, "Title")))] = cue
+    return cues
+
+
+def gig_cue(song, request_cues, set_cues, missing, subs):
+    """The intro cue to print for a song that is on the request list, or that
+    just moved between there and a set. A cue printed on the request list is
+    kept, like the ones in the sets: it can be a note for this gig ('Keys
+    straight in' with David out). A song coming out of a set goes back to the
+    database's cue, since its printed one can be staging for that slot ('last
+    song of Set 1') — unless the database's names someone who's out."""
+    key = normalize_title(song["title"])
+    cue = song.get("intro_notes") or ""
+    if key in request_cues:
+        return request_cues[key]
+    after_subs = {"title": song["title"], "intro_notes": apply_subs(cue, subs)}
+    if set_cues.get(key) and check_absent_member_notes([after_subs], missing):
+        return set_cues[key]
+    return cue
+
+
 def parse_gig_date(header_lines):
     """The gig date off the title line, '# YYYY-MM-DD - Location', or None."""
     m = re.match(r"#\s*(\d{4}-\d{2}-\d{2})", header_lines[0] if header_lines else "")
@@ -745,7 +781,7 @@ def main():
                         help="Drop every EMERGENCY CUT mark and stop picking one for this gig. "
                              "Recorded in the header, so later revisions keep it.")
     parser.add_argument("--refresh-intro-notes", action="store_true",
-                         help="Overwrite every printed Intro cell with the current songs_metadata.csv value. "
+                         help="Overwrite every printed Intro cell, request list included, with the current songs_metadata.csv value. "
                               "Off by default: printed notes can carry gig-specific staging the database lacks "
                               "(e.g. 'last song of first set'), so each overwrite is printed for review.")
     args = parser.parse_args()
@@ -766,8 +802,23 @@ def main():
     header_lines, sections, target_duration = parse_md(md_path)
     martin_out, david_out = parse_missing(header_lines)
 
+    # Cues already printed for this gig, read before anything moves.
+    # --refresh-intro-notes means "use the database's", so it keeps none.
+    old_rows = [row for sec in sections for row in sec["rows"]]
+    keep = not args.refresh_intro_notes
+    request_cues = parse_request_cues(md_path) if keep else {}
+    set_cues = {normalize_title(r["title"]): r["intro_notes"] for r in old_rows} if keep else {}
+
+    def cue_for(song):
+        return gig_cue(song, request_cues, set_cues, parse_missing_names(header_lines),
+                       parse_header_subs(header_lines))
+
     apply_ops(sections, [tuple(s) for s in args.swap], args.remove, [tuple(a) for a in args.add],
               by_title, martin_out, david_out, parse_missing_names(header_lines))
+    for sec in sections:
+        for row in sec["rows"]:
+            if not any(row is old for old in old_rows):
+                row["intro_notes"] = cue_for(row)
     check_no_duplicates(sections)
     check_seasons(sections, by_title, header_lines)
     enrich_static_fields(sections, by_title)
@@ -867,7 +918,8 @@ def main():
     header_lines = upsert_constraint_rows(header_lines, row_updates)
 
     break_songs = extract_break_songs(sections)
-    md_content = render_md(header_lines, sections, songs_by_section, all_songs, by_title, break_songs, target_duration)
+    request_songs = [{**s, "intro_notes": cue_for(s)} for s in all_songs]
+    md_content = render_md(header_lines, sections, songs_by_section, request_songs, by_title, break_songs, target_duration)
 
     with open(md_path, "w", encoding="utf-8") as f:
         f.write(md_content)
