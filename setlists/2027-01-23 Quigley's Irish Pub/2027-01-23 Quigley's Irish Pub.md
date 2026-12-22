@@ -47,7 +47,7 @@
 | 14 | **Lights** | Journey | Classic Rock / AOR | 1970s | D | 103 | 3:00 | Lauren | Low→Medium | [YT](https://music.youtube.com/watch?v=BPazVAtD-xQ) | Guitar + piano unison |
 | 15 | **Maneater** | Hall & Oates | Yacht Rock / Pop Rock | 1980s | Bm | 89 | 4:33 | Jon (L) | Medium | [YT](https://music.youtube.com/watch?v=wAeDVL-SBbU) | Bass intro |
 | 16 | **The Chain** | Fleetwood Mac | Classic Rock / Soft Rock | 1970s | Em | 152 | 4:30 | Lauren (J) | Medium→High | [YT](https://music.youtube.com/watch?v=FhgFtXESdPk) | Drums (4 on the floor) |
-| 17 | **Hook** 🛑 **[EMERGENCY CUT]** | Blues Traveler | Blues Rock | 1990s | A | 116 | 5:00 | Lauren (J) | Medium | [YT](https://music.youtube.com/watch?v=pni_IBkQcoE) | Guitar intro + sax solo |
+| 17 | **Hook** 🛑 **[EMERGENCY CUT]** | Blues Traveler | Blues Rock | 1990s | A | 83 | 5:00 | Lauren (J) | Medium | [YT](https://music.youtube.com/watch?v=pni_IBkQcoE) | Guitar intro + sax solo |
 | 18 | **Ride Like the Wind** | Christopher Cross | Yacht Rock / Soft Rock | 1980s | Eb | 125 | 5:12 | Lauren | Medium | [YT](https://music.youtube.com/watch?v=Wd9rToNGTxk) | Percussion + keys |
 | 19 | **Don’t Stop Believing** 🔴 *[Closer]* | Journey | Classic Rock / AOR | 1980s | E | 118 | 4:00 | Lauren (J) | High | [YT](https://music.youtube.com/watch?v=PIFUWHvSixw) | Piano riff |
 
@@ -116,7 +116,7 @@
 
 **<span class="starter">[Count] </span>16. The Chain** Em · 152 — <em>Drums intro (4 on the floor)</em>
 
-**<span class="starter">[Martin] </span>17. Hook [X]** A · 116 — <em>Guitar intro + sax solo</em> <span class="form">V · V · C · V · V · C · Sax · Gtr · Rap · C · Out</span>
+**<span class="starter">[Martin] </span>17. Hook [X]** A · 83 — <em>Guitar intro + sax solo</em> <span class="form">V · V · C · V · V · C · Sax · Gtr · Rap · C · Out</span>
 
 **<span class="starter">[Alex] </span>18. Ride Like the Wind** Eb · 125 — <em>Percussion + keys intro</em>
 
